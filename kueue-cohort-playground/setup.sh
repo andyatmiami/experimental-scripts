@@ -65,10 +65,17 @@ echo ""
 # Step 4: Wait for Kueue controller
 echo "=== [4/7] Waiting for Kueue controller ==="
 kubectl -n kueue-system rollout status deployment/kueue-controller-manager --timeout=120s
+
+echo "Waiting for Kueue webhook endpoint..."
+kubectl -n kueue-system wait \
+  --for=jsonpath='{.subsets[*].addresses[*].ip}' \
+  --timeout=120s \
+  endpoints/kueue-webhook-service
 echo ""
 
 # Step 5: Apply Cohort topologies
 echo "=== [5/7] Applying Cohort topologies ==="
+kubectl apply -f "${SCRIPT_DIR}/manifests/namespaces.yaml"
 kubectl apply -f "${SCRIPT_DIR}/manifests/topology-hierarchical.yaml"
 kubectl apply -f "${SCRIPT_DIR}/manifests/topology-flat.yaml"
 

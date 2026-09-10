@@ -6,40 +6,25 @@ JOB_DURATION="${JOB_DURATION:-600}"
 JOB_CPU="${JOB_CPU:-250m}"
 JOB_MEM="${JOB_MEM:-64Mi}"
 
-ALL_NAMESPACES="team-ml-project team-nlp-project serving-project team-a-project team-b-project"
+PLAYGROUND_PREFIX="kueue-playground-"
+TEAMS="ml nlp serving"
+FLAT_TEAMS="a b"
 
-usage() {
-  cat <<'EOF'
-Usage: generate-workloads.sh SCENARIO
+playground_namespace() {
+  local team="$1"
 
-Scenarios:
-  normal       Baseline usage matching the worked example
-               team-ml: 3 jobs (750m), team-nlp: 1 job (250m), serving: 6 jobs (1500m)
-  borrowing    Push team-ml past nominal (1000m) to force borrowing
-               Adds 4 jobs -> total 1750m, borrows 750m from research Cohort
-  exhaustion   Push team-ml past ceiling -> some jobs will pend
-               Adds 6 more jobs beyond what the Cohort can supply
-  flat         Generate workloads for the flat topology
-               team-a: 3 jobs (750m), team-b: 5 jobs (1250m, forces borrowing)
-  all          Run normal + borrowing + exhaustion + flat in sequence
-  clean        Delete all workload jobs across all namespaces
-  status       Show ClusterQueue, LocalQueue, and workload state
-
-Environment variables:
-  JOB_DURATION  Sleep duration in seconds (default: 600)
-  JOB_CPU       CPU request per job (default: 250m)
-  JOB_MEM       Memory request per job (default: 64Mi)
-
-EOF
-  exit 1
+  printf '%s%s\n' "${PLAYGROUND_PREFIX}" "${team}"
 }
 
 submit_job() {
-  local ns="$1" name="$2" cpu="${3:-${JOB_CPU}}" duration="${4:-${JOB_DURATION}}"
+  local ns="$1"
+  local name="$2"
+  local cpu="${3:-${JOB_CPU}}"
+  local duration="${4:-${JOB_DURATION}}"
 
   if kubectl get job "${name}" -n "${ns}" &>/dev/null; then
-    echo "  ${ns}/${name}: already exists, skipping"
-    return
+      echo "  ${ns}/${name}: already exists, skipping"
+      return
   fi
 
   cat <<EOF | kubectl apply -f -
@@ -56,128 +41,166 @@ spec:
   template:
     spec:
       containers:
-      - name: sleep
-        image: busybox:latest
-        command: ["sleep", "${duration}"]
-        resources:
-          requests:
-            cpu: "${cpu}"
-            memory: "${JOB_MEM}"
+        - name: sleep
+          image: busybox:latest
+          command: ["sleep", "${duration}"]
+          resources:
+            requests:
+              cpu: "${cpu}"
+              memory: "${JOB_MEM}"
       restartPolicy: Never
 EOF
+
   echo "  ${ns}/${name}: submitted (${cpu} cpu, ${duration}s)"
 }
 
 submit_batch() {
-  local ns="$1" prefix="$2" count="$3" cpu="${4:-${JOB_CPU}}"
+  local ns="$1"
+  local prefix="$2"
+  local count="$3"
+  local cpu="${4:-${JOB_CPU}}"
+
   for i in $(seq 1 "${count}"); do
-    submit_job "${ns}" "${prefix}-${i}" "${cpu}"
+      submit_job "${ns}" "${prefix}-${i}" "${cpu}"
   done
 }
 
-show_status() {
-  echo ""
-  echo "=== ClusterQueue Status ==="
-  kubectl get clusterqueues -o wide 2>/dev/null || echo "  (none found)"
+wait_for_kueue() {
+  echo "Waiting for Kueue to process workloads..."
+  sleep 10
+}
 
-  echo ""
-  echo "=== LocalQueue Status ==="
-  kubectl get localqueues -A -o wide 2>/dev/null || echo "  (none found)"
+run_normal() {
+  echo "=== Normal scenario ==="
 
-  echo ""
-  echo "=== Workloads ==="
-  kubectl get workloads -A -o wide 2>/dev/null || echo "  (none found)"
+  submit_batch "$(playground_namespace ml)" "ml-normal" 3
+  submit_batch "$(playground_namespace nlp)" "nlp-normal" 1
+  submit_batch "$(playground_namespace serving)" "serving-normal" 6
 
-  echo ""
-  echo "=== Jobs by Namespace ==="
-  for ns in ${ALL_NAMESPACES}; do
-    local count
-    count=$(kubectl get jobs -n "${ns}" --no-headers 2>/dev/null | wc -l | tr -d ' ')
-    if [[ "${count}" -gt 0 ]]; then
-      echo "--- ${ns} (${count} jobs) ---"
-      kubectl get jobs -n "${ns}" --no-headers 2>/dev/null | while read -r line; do
-        echo "  ${line}"
-      done
-    fi
+  wait_for_kueue
+}
+
+run_borrowing() {
+  echo "=== Borrowing scenario ==="
+
+  submit_batch "$(playground_namespace ml)" "ml-borrow" 4
+
+  wait_for_kueue
+}
+
+run_exhaustion() {
+  echo "=== Exhaustion scenario ==="
+
+  submit_batch "$(playground_namespace ml)" "ml-exhaust" 6
+
+  wait_for_kueue
+}
+
+run_flat() {
+  echo "=== Flat scenario ==="
+
+  submit_batch "$(playground_namespace a)" "a-flat" 3
+  submit_batch "$(playground_namespace b)" "b-flat" 5
+
+  wait_for_kueue
+}
+
+clean() {
+  echo "=== Cleaning playground jobs ==="
+
+  for team in ${TEAMS} ${FLAT_TEAMS}; do
+      ns="$(playground_namespace "${team}")"
+
+      if kubectl get namespace "${ns}" &>/dev/null; then
+          echo "Cleaning jobs in ${ns}..."
+          kubectl delete jobs \
+              -n "${ns}" \
+              -l lab=denominator \
+              --ignore-not-found
+      fi
   done
+}
+
+status() {
+  echo "=== ClusterQueues ==="
+  kubectl get clusterqueues
+
+  echo
+  echo "=== LocalQueues ==="
+  for team in ${TEAMS} ${FLAT_TEAMS}; do
+      ns="$(playground_namespace "${team}")"
+
+      if kubectl get namespace "${ns}" &>/dev/null; then
+          echo
+          echo "--- ${ns} ---"
+          kubectl get localqueues -n "${ns}"
+      fi
+  done
+
+  echo
+  echo "=== Workloads ==="
+  kubectl get workloads -A
+
+  echo
+  echo "=== Jobs ==="
+  for team in ${TEAMS} ${FLAT_TEAMS}; do
+      ns="$(playground_namespace "${team}")"
+
+      if kubectl get namespace "${ns}" &>/dev/null; then
+          echo
+          echo "--- ${ns} ---"
+          kubectl get jobs -n "${ns}" -l lab=denominator
+      fi
+  done
+}
+
+usage() {
+  cat <<EOF
+Usage: $0 <scenario>
+
+Scenarios:
+  normal       Submit the normal workload mix
+  borrowing    Add workloads that require borrowing
+  exhaustion   Add workloads beyond the borrowing limit
+  flat         Run the flat cohort scenario
+  all          Run all scenarios
+  clean        Delete playground jobs
+  status       Show ClusterQueues, LocalQueues, Workloads, and Jobs
+
+Environment variables:
+  JOB_DURATION   Job duration in seconds (default: 600)
+  JOB_CPU        CPU request per job (default: 250m)
+  JOB_MEM        Memory request per job (default: 64Mi)
+EOF
 }
 
 case "${SCENARIO}" in
   normal)
-    echo "=== Scenario: Normal Usage ==="
-    echo "Matches baseline worked example: team-ml=750m, team-nlp=250m, serving=1500m"
-    echo ""
-    submit_batch team-ml-project   "ml-work"       3
-    submit_batch team-nlp-project  "nlp-work"      1
-    submit_batch serving-project   "serving-work"   6
-    ;;
-
+      run_normal
+      ;;
   borrowing)
-    echo "=== Scenario: Borrowing ==="
-    echo "Adding 4 jobs to team-ml (total 1750m with normal, nominal=1000m -> borrows 750m)"
-    echo ""
-    submit_batch team-ml-project "ml-borrow" 4
-    ;;
-
+      run_borrowing
+      ;;
   exhaustion)
-    echo "=== Scenario: Exhaustion ==="
-    echo "Adding 6 jobs to team-ml beyond ceiling -> some will pend"
-    echo ""
-    submit_batch team-ml-project "ml-exhaust" 6
-    ;;
-
+      run_exhaustion
+      ;;
   flat)
-    echo "=== Scenario: Flat Topology ==="
-    echo "team-a: 3 jobs (750m), team-b: 5 jobs (1250m, forces borrowing past nominal 1000m)"
-    echo ""
-    submit_batch team-a-project "ta-work" 3
-    submit_batch team-b-project "tb-work" 5
-    ;;
-
+      run_flat
+      ;;
   all)
-    echo "Running all scenarios in sequence..."
-    echo ""
-    "$0" normal
-    echo ""
-    echo "Waiting 10s for admission..."
-    sleep 10
-    "$0" borrowing
-    echo ""
-    echo "Waiting 10s for admission..."
-    sleep 10
-    "$0" exhaustion
-    echo ""
-    echo "Waiting 10s for admission..."
-    sleep 10
-    "$0" flat
-    echo ""
-    show_status
-    ;;
-
+      run_normal
+      run_borrowing
+      run_exhaustion
+      run_flat
+      ;;
   clean)
-    echo "=== Cleaning all workload jobs ==="
-    for ns in ${ALL_NAMESPACES}; do
-      deleted=$(kubectl delete jobs -l lab=denominator -n "${ns}" --ignore-not-found 2>&1 | grep -c 'deleted' || true)
-      echo "  ${ns}: ${deleted} jobs deleted"
-    done
-    echo ""
-    echo "Waiting for workloads to be cleaned up..."
-    sleep 5
-    remaining=$(kubectl get workloads -A --no-headers 2>/dev/null | wc -l | tr -d ' ')
-    echo "  Remaining workloads: ${remaining}"
-    ;;
-
+      clean
+      ;;
   status)
-    show_status
-    ;;
-
+      status
+      ;;
   *)
-    usage
-    ;;
+      usage
+      exit 1
+      ;;
 esac
-
-if [[ "${SCENARIO}" != "status" && "${SCENARIO}" != "all" && "${SCENARIO}" != "clean" ]]; then
-  echo ""
-  echo "Run './generate-workloads.sh status' to see queue state"
-  echo "Run './validate-metrics.sh' to verify Prometheus metrics"
-fi

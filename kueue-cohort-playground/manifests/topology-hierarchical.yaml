@@ -14,32 +14,6 @@
 #                 └── LQ "default" in ns "serving-project"
 
 ---
-# Namespaces
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: team-ml-project
-  labels:
-    lab: denominator
-    topology: hierarchical
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: team-nlp-project
-  labels:
-    lab: denominator
-    topology: hierarchical
----
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: serving-project
-  labels:
-    lab: denominator
-    topology: hierarchical
-
----
 # ResourceFlavor (shared across all topologies)
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
@@ -106,7 +80,10 @@ metadata:
   name: team-ml
 spec:
   cohortName: research
-  namespaceSelector: {}
+  namespaceSelector:
+    matchLabels:
+      kueue-playground: "true"
+      kueue-playground/team: "ml"
   resourceGroups:
     - coveredResources: ["cpu", "memory"]
       flavors:
@@ -127,7 +104,10 @@ metadata:
   name: team-nlp
 spec:
   cohortName: research
-  namespaceSelector: {}
+  namespaceSelector:
+    matchLabels:
+      kueue-playground: "true"
+      kueue-playground/team: "nlp"
   resourceGroups:
     - coveredResources: ["cpu", "memory"]
       flavors:
@@ -148,7 +128,10 @@ metadata:
   name: serving
 spec:
   cohortName: production
-  namespaceSelector: {}
+  namespaceSelector:
+    matchLabels:
+      kueue-playground: "true"
+      kueue-playground/team: "serving"
   resourceGroups:
     - coveredResources: ["cpu", "memory"]
       flavors:
@@ -166,7 +149,7 @@ apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata:
   name: default
-  namespace: team-ml-project
+  namespace: kueue-playground-ml
 spec:
   clusterQueue: team-ml
 
@@ -176,7 +159,7 @@ apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata:
   name: default
-  namespace: team-nlp-project
+  namespace: kueue-playground-nlp
 spec:
   clusterQueue: team-nlp
 
@@ -186,6 +169,6 @@ apiVersion: kueue.x-k8s.io/v1beta2
 kind: LocalQueue
 metadata:
   name: default
-  namespace: serving-project
+  namespace: kueue-playground-serving
 spec:
   clusterQueue: serving
