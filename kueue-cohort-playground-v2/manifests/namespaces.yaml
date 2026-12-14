@@ -1,0 +1,50 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-playground-a
+  labels:
+    lab: denominator
+    topology: flat
+    kueue-playground: "true"
+    kueue-playground/team: "a"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-playground-b
+  labels:
+    lab: denominator
+    topology: flat
+    kueue-playground: "true"
+    kueue-playground/team: "b"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-playground-ml
+  labels:
+    lab: denominator
+    topology: hierarchical
+    kueue-playground: "true"
+    kueue-playground/team: "ml"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-playground-nlp
+  labels:
+    lab: denominator
+    topology: hierarchical
+    kueue-playground: "true"
+    kueue-playground/team: "nlp"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kueue-playground-serving
+  labels:
+    lab: denominator
+    topology: hierarchical
+    kueue-playground: "true"
+    kueue-playground/team: "serving"

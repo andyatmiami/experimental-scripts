@@ -1,0 +1,43 @@
+enablePrometheus: true
+
+controllerManager:
+  featureGates:
+    - name: LocalQueueMetrics
+      enabled: true
+    - name: MetricsForCohorts
+      enabled: true
+    - name: CustomMetricLabels
+      enabled: true
+
+managerConfig:
+  controllerManagerConfigYaml: |
+    apiVersion: config.kueue.x-k8s.io/v1beta2
+    kind: Configuration
+    health:
+      healthProbeBindAddress: :8081
+    metrics:
+      bindAddress: :8443
+      enableClusterQueueResources: true
+      # The label is deliberately duplicated from LocalQueue.spec.clusterQueue
+      # onto an administrator-owned LocalQueue label. CML adds it to native
+      # LocalQueue metrics as custom_cluster_queue_ref; the recording rules
+      # turn that into a namespace-scoped CQ mapping.
+      customLabels:
+        - name: cluster_queue_ref
+          sourceKind: LocalQueue
+          sourceLabelKey: rhoai.opendatahub.io/cluster-queue
+    webhook:
+      port: 9443
+    leaderElection:
+      leaderElect: true
+      resourceName: c1f6bfd2.kueue.x-k8s.io
+    controller:
+      groupKindConcurrency:
+        Job.batch: 5
+        Workload.kueue.x-k8s.io: 5
+        LocalQueue.kueue.x-k8s.io: 1
+        ClusterQueue.kueue.x-k8s.io: 1
+        ResourceFlavor.kueue.x-k8s.io: 1
+    integrations:
+      frameworks:
+        - batch/job

@@ -1,0 +1,108 @@
+# Recording rules for the CML-based missing-denominator proof of concept.
+#
+# A platform-managed label duplicates LocalQueue.spec.clusterQueue. Kueue 0.19
+# CustomMetricLabels promotes it to custom_cluster_queue_ref on native
+# LocalQueue metrics. Prometheus normally preserves their source namespace as
+# exported_namespace because the scrape target has namespace=kueue-system.
+# Each user-facing projection inlines the CML-derived LocalQueue expression;
+# there is intentionally no separate mapping metric or exporter.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kueue-denominator-rules
+  namespace: monitoring
+  labels:
+    lab: denominator-v2
+spec:
+  groups:
+    - name: kueue-quota-guaranteed
+      interval: 30s
+      rules:
+        # The ClusterQueue vector is the many-side (one series per resource and
+        # flavor). group_left copies the LocalQueue's project namespace into
+        # each output series.
+        - record: kueue:namespace_guaranteed_quota
+          expr: |
+            kueue_cluster_queue_nominal_quota{replica_role="leader"}
+              * on (cluster_queue) group_left(name, namespace, custom_cluster_queue_ref)
+              label_replace(
+                label_replace(
+                  max by (name, exported_namespace, custom_cluster_queue_ref) (
+                    kueue_local_queue_status{
+                      active="True",
+                      custom_cluster_queue_ref!="",
+                      replica_role="leader"
+                    }
+                  ),
+                  "cluster_queue", "$1", "custom_cluster_queue_ref", "(.+)"
+                ),
+                "namespace", "$1", "exported_namespace", "(.+)"
+              )
+
+    - name: kueue-cohort-available
+      interval: 30s
+      rules:
+        - record: kueue:cq_cohort_available
+          expr: |
+            kueue_cluster_queue_resource_usage{replica_role="leader"}
+              + on(cohort, flavor, resource) group_left()
+              (
+                kueue_cohort_subtree_quota{replica_role="leader"}
+                  - ((kueue_cohort_subtree_resource_reservations{replica_role="leader"} + 0)
+                     or (kueue_cohort_subtree_quota{replica_role="leader"} * 0))
+              )
+            - (
+              kueue_cluster_queue_nominal_quota{replica_role="leader"}
+                <= kueue_cluster_queue_lending_limit{replica_role="leader"}
+              or
+              kueue_cluster_queue_lending_limit{replica_role="leader"}
+                < kueue_cluster_queue_nominal_quota{replica_role="leader"}
+            )
+
+    - name: kueue-quota-borrowable
+      interval: 30s
+      rules:
+        - record: kueue:namespace_borrowable_quota
+          expr: |
+            clamp_min(
+                kueue_cluster_queue_borrowing_limit{replica_role="leader"}
+                  <= kueue:cq_cohort_available
+                or
+                kueue:cq_cohort_available
+                  < kueue_cluster_queue_borrowing_limit{replica_role="leader"},
+                0
+              ) * on (cluster_queue) group_left(name, namespace, custom_cluster_queue_ref)
+              label_replace(
+                label_replace(
+                  max by (name, exported_namespace, custom_cluster_queue_ref) (
+                    kueue_local_queue_status{
+                      active="True",
+                      custom_cluster_queue_ref!="",
+                      replica_role="leader"
+                    }
+                  ),
+                  "cluster_queue", "$1", "custom_cluster_queue_ref", "(.+)"
+                ),
+                "namespace", "$1", "exported_namespace", "(.+)"
+              )
+
+    - name: kueue-usage
+      interval: 15s
+      rules:
+        - record: kueue:namespace_resource_usage
+          expr: |
+            kueue_cluster_queue_resource_usage{replica_role="leader"}
+              * on (cluster_queue) group_left(name, namespace, custom_cluster_queue_ref)
+              label_replace(
+                label_replace(
+                  max by (name, exported_namespace, custom_cluster_queue_ref) (
+                    kueue_local_queue_status{
+                      active="True",
+                      custom_cluster_queue_ref!="",
+                      replica_role="leader"
+                    }
+                  ),
+                  "cluster_queue", "$1", "custom_cluster_queue_ref", "(.+)"
+                ),
+                "namespace", "$1", "exported_namespace", "(.+)"
+              )
